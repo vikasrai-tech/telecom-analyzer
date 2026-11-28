@@ -85,6 +85,35 @@ def _make_json_serializable(obj: Any) -> Any:
     return obj
 
 
+def _build_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Build the `summary` dict the frontend expects from pipeline result keys."""
+    parsed = result.get("parsed", {}) or {}
+    anomalies = result.get("anomalies", []) or []
+    pipeline = result.get("pipeline", "")
+
+    sev: Dict[str, int] = {}
+    for a in anomalies:
+        s = a.get("severity", "Low")
+        sev[s] = sev.get(s, 0) + 1
+
+    base = {
+        "total_anomalies": len(anomalies),
+        "critical": sev.get("Critical", 0),
+        "high": sev.get("High", 0),
+        "medium": sev.get("Medium", 0),
+        "low": sev.get("Low", 0),
+    }
+
+    if pipeline == "pcap":
+        base["packets_parsed"] = parsed.get("total_packets_processed", 0)
+        base["procedures_detected"] = len(parsed.get("procedures", []))
+    else:
+        base["records_parsed"] = parsed.get("rows", 0)
+        base["cells_analyzed"] = len(parsed.get("cells", []))
+
+    return base
+
+
 def _strip_dataframe(result: Dict[str, Any]) -> Dict[str, Any]:
     """Remove non-JSON-serialisable 'df_records' from parsed output and sanitize numpy types."""
     out = dict(result)
@@ -206,6 +235,7 @@ async def analyze_pcap(
 
     out = _strip_dataframe(result)
     out["job_id"] = job_id
+    out["summary"] = _build_summary(result)
     return JSONResponse(content=out, status_code=200)
 
 
@@ -255,6 +285,7 @@ async def analyze_kpi(
 
     out = _strip_dataframe(result)
     out["job_id"] = job_id
+    out["summary"] = _build_summary(result)
     return JSONResponse(content=out, status_code=200)
 
 
@@ -304,6 +335,7 @@ async def analyze_stats(
 
     out = _strip_dataframe(result)
     out["job_id"] = job_id
+    out["summary"] = _build_summary(result)
     return JSONResponse(content=out, status_code=200)
 
 
