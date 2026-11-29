@@ -36,8 +36,23 @@ docs/
 *.docx
 
 # Large local data (users upload via UI)
-data/raw/*.pcap
-data/raw/*.pcapng
+data/
+
+# Claude code internal
+.claude/
+
+# Archive files
+*.zip
+*.7z
+*.tar.gz
+
+# Results & benchmarks (not needed at runtime)
+results/
+lightning_logs/
+
+# Markdown docs
+*.md
+FINAL_VIVA_*.md
 
 # Env secrets
 .env
