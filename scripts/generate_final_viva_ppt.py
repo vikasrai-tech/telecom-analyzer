@@ -257,9 +257,9 @@ def s04_phase1(prs, n):
     items = [
         (ACCENT, "PCAP Parser",
          "pcap_parser_real.py — pyshark + raw discriminator fallback. "
-         "Parses 7 protocol layers: NAS (TS 24.501), NGAP (TS 38.413), "
+         "Parses 6 control-plane interfaces: NAS (TS 24.501), NGAP (TS 38.413), "
          "RRC (TS 38.331), F1AP (TS 38.473), E1AP (TS 38.463), XnAP (TS 38.423). "
-         "Extracts procedures, cause codes, UE IDs, timestamps."),
+         "MAC/PHY out of scope (not in control-plane PCAP). Extracts procedures, cause codes, UE IDs."),
         (GREEN,  "KPI Parser",
          "kpi_parser.py — reads Excel/CSV, auto-detects timestamp/cell/gNB columns, "
          "validates against 3GPP KPI catalogue (TS 28.552). "
@@ -299,7 +299,7 @@ def s05_architecture(prs, n):
          "User uploads PCAP (.pcap/.pcapng) · KPI (.csv/.xlsx) · Stats (.csv/.parquet) "
          "via Streamlit UI drag-drop / FastAPI REST POST / CLI argument."),
         ("PARSE",      PURPLE,
-         "pcap_parser_real.py parses 7 protocol layers against 3GPP spec  |  "
+         "pcap_parser_real.py parses 6 control-plane interfaces against 3GPP spec  |  "
          "kpi_parser.py validates against TS 28.552 KPI catalogue  |  "
          "stats_parser.py handles srsRAN / OAI / NIST / Parquet formats."),
         ("DETECT",     ORANGE,
@@ -533,12 +533,13 @@ def s10_algos2(prs, n):
 
     algos = [
         ("LSTM Autoencoder", ACCENT,
-         "How it works: LSTM encoder compresses a time-window of KPI values "
-         "into a latent vector; decoder reconstructs the input. "
-         "Reconstruction error > threshold = anomaly. "
-         "Catches sequence-order violations and temporal pattern breaks "
-         "invisible to point-in-time statistical methods.\n"
-         "Applied to PCAP: 51 frame-level alerts on procedure sequence anomalies."),
+         "How it works: Operates on PCAP procedure event sequences (NOT KPI). "
+         "Input: 10-event windows, 4 features per event "
+         "(layer_id, proc_id, role_id, time_delta). "
+         "LSTM encoder → bottleneck → LSTM decoder. "
+         "Anomaly = window MSE > mean + 2σ of same-capture error distribution.\n"
+         "Each anomalous window → 1 anomaly record (no merge step). "
+         "Reference: Hochreiter & Schmidhuber (1997). PyTorch implementation."),
         ("One-Class SVM", GREEN,
          "How it works: Learns a hyperplane boundary around normal data in feature space (RBF kernel). "
          "Points outside = anomaly. No need for labelled anomaly examples.\n"
@@ -656,10 +657,11 @@ def s12_forecast_models(prs, n):
          "MAE=20.87, MAPE=42.72%. "
          "Note: lead_time_total=0 — different benchmark configuration."),
         ("Moirai", PINK,
-         "Foundation model by Salesforce (2024). "
-         "Trained on LOTSA dataset. Lowest MAE overall (10.48) but "
-         "MAPE=355.97% — inflated because some KPI series have near-zero actual values. "
-         "MAE and MAPE tell different stories for this dataset."),
+         "Time-Series Foundation Model by Salesforce (2024). "
+         "Pre-trained on LOTSA large-scale time-series corpus (NOT an LLM). "
+         "Uses uni2ts library. Lowest MAE overall (10.48) but "
+         "MAPE=355.97% is a metric artifact — telecom KPIs have near-zero actuals "
+         "in some series (MAPE → ∞ when actual → 0). Use MAE as primary metric here."),
     ]
     for i, (name, clr, desc) in enumerate(models):
         y = 0.72 + i * 0.73
@@ -687,7 +689,7 @@ def s13_forecast_results(prs, n):
         ("N-HiTS",       "Hierarchical NN","20.87", "24.61", "42.72%", "—†",    "†lead-time\nnot run"),
         ("LSTM",         "Recurrent NN",   "20.04", "23.88", "56.58%", "0 / 6",  "Honest\nneg. result"),
         ("Prophet",      "Bayesian Additive","22.43","31.14","72.80%","1*/6",   "*false alarm"),
-        ("Moirai",       "Foundation LLM", "10.48", "27.02", "355%†", "1 / 6",  "†near-zero MAPE"),
+        ("Moirai",       "TS Foundation Model", "10.48", "27.02", "355%†", "1 / 6",  "†MAPE artifact"),
     ]
     col_x = [0.3, 1.9, 3.75, 4.9, 6.1, 7.3, 8.3]
     col_w = [1.5, 1.75, 1.05, 1.1, 1.1, 0.95, 1.4]
@@ -728,7 +730,7 @@ def s14_agent_concept(prs, n):
     tb(s, 0.4, 1.4, 9.1, 0.68,
        "ReAct = Reason + Act. The LLM alternates between:\n"
        "  Thought: 'The BLER is high at L1. This suggests a PHY layer issue.'\n"
-       "  Action: retrieve_3gpp_spec('BLER PHY degradation 38.321')\n"
+       "  Action: query_3gpp_spec('BLER PHY degradation 38.321')\n"
        "  Observation: spec text returned by FAISS RAG\n"
        "This loop repeats (max 4 times) until a root cause is identified.",
        10, WHITE)
@@ -746,18 +748,18 @@ def s14_agent_concept(prs, n):
     tb(s, 0.3, 3.26, 9.4, 0.26,
        "What are the 4 Tools?", 11, GREEN, bold=True)
     tools = [
-        ("retrieve_3gpp_spec",         ACCENT,
+        ("query_3gpp_spec",        ACCENT,
          "FAISS similarity search over 3GPP spec excerpts "
          "(TS 38.913, 38.413, 24.501, 38.321, 38.331). Returns relevant spec text."),
-        ("query_event_history",        GREEN,
-         "Retrieves the correlated anomaly cluster for a given cell_id — "
-         "which detectors fired, which domains, timestamps."),
-        ("score_causal_hypothesis",    PURPLE,
-         "Scores a proposed root-cause hypothesis against the 9-layer causal rule engine. "
-         "Returns confidence score."),
-        ("get_protocol_layer_context", ORANGE,
-         "Returns the protocol layer description for a given layer name "
-         "(e.g. 'MAC' → explains MAC scheduling, HARQ, etc.)."),
+        ("get_event_details",      GREEN,
+         "Returns full details of a specific anomaly event by event_id — "
+         "severity, evidence, cell, detector, timestamp."),
+        ("get_related_events",     PURPLE,
+         "Retrieves all anomaly events for a given cell_id — "
+         "enables the agent to see the full cross-domain picture for that cell."),
+        ("get_predictions_for_cell", ORANGE,
+         "Returns forecast-based predicted anomalies for a given cell — "
+         "allows agent to include forward-looking context in its reasoning."),
     ]
     for i, (name, clr, desc) in enumerate(tools):
         y = 3.62 + i * 0.4
@@ -782,7 +784,7 @@ def s15_agent_steps(prs, n):
          "CUSUM fired on UL PRB. Stats shows HARQ NACK spike. "
          "Likely MAC layer issue."),
         ("Step 2 — Action",   GREEN,
-         "retrieve_3gpp_spec('PRB congestion MAC scheduling 38.321')"),
+         "query_3gpp_spec('PRB congestion MAC scheduling 38.321')"),
         ("Step 3 — Observe",  PURPLE,
          "TS 38.321: When PRB utilization exceeds scheduler capacity, "
          "MAC prioritizes retransmissions, reducing new data scheduling…"),
@@ -969,9 +971,9 @@ def s18_per_detector(prs, n):
     tb(s, 0.4, 3.38, 9.1, 0.42,
        "Total events: 8  ·  "
        "Statistical/Cascade: 1 (XnAP HandoverRequest anomaly)  ·  "
-       "LSTM-AE: 51 frame-level alerts → merged to 1 sequence anomaly  ·  "
+       "LSTM-AE: flags anomalous 10-event windows (1 record per window above threshold)  ·  "
        "Isolation Forest: 3  ·  Procedure sequence anomalies: 2  ·  "
-       "Total after merge: 8 anomaly records",
+       "Demo run, not included in 64-UE benchmark.",
        9.5, WHITE)
 
     hline(s, 3.94, ACCENT)
@@ -1062,7 +1064,7 @@ def s20_correlation_example(prs, n):
          "confidence = 2/3 sources = 0.67 (rises to 0.88 with PCAP if available)."),
         ("4  ReAct Agent",    TEAL,
          "Receives cluster: PRB anomaly (KPI) + HARQ anomaly (Stats) on PCI_3.\n"
-         "Tool call: score_causal_hypothesis('PRB congestion MAC scheduler') → matched.\n"
+         "Tool call: query_3gpp_spec('PRB congestion MAC scheduling 38.321') → spec text returned.\n"
          "Root cause: MAC scheduler overload due to PRB exhaustion "
          "(TS 38.321). Confidence: 0.82."),
         ("5  Output",         GREEN,
@@ -1302,16 +1304,16 @@ def s25_mlops(prs, n):
         "👍 Confirm or 👎 False Positive",
         "FeedbackStore (src/feedback/store.py) saves "
         "verdict + metadata to JSON log",
-        "nightly_retrain.py reads log → adjusts detector "
-        "thresholds: false positives → raise threshold, "
-        "confirmed → lower threshold",
+        "nightly_retrain.py reads log → adjusts detector scalar "
+        "hyperparameters only: contamination (IF/LOF/Elliptic), "
+        "nu (OC-SVM), threshold_multiplier (LSTM-AE z-score), "
+        "sensitivity/z_threshold (KPI detectors)",
+        "Result written to retrain_config.json — "
+        "neural network weights are NOT updated (this is "
+        "hyperparameter adjustment, not model retraining)",
         "make retrain  or  cron: 0 2 * * * make retrain",
-        "MLflow tracks each retrain run with metrics "
-        "(experiment IDs in lightning_logs/)",
-        "DVC tracks raw data files and benchmark results "
-        "for reproducibility",
-        "Result: system improves automatically with "
-        "real operator feedback — no manual tuning",
+        "Benchmark results versioned via git (results/ tracked). "
+        "MLflow available in repo but not wired into retrainer.",
     ], 9.5, WHITE)
 
     tb(s, 5.0, 0.72, 4.6, 0.28,
