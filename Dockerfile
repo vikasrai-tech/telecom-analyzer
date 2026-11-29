@@ -13,20 +13,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /build
 
-# Install torch CPU-only first (avoids downloading the huge CUDA build)
+# Install torch CPU-only first (avoids the huge CUDA build)
 RUN pip install --no-cache-dir \
     torch==2.5.1+cpu \
     torchvision==0.20.1+cpu \
     --index-url https://download.pytorch.org/whl/cpu
 
-# Install remaining requirements (torch/torchvision already satisfied)
+# Install remaining requirements
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Pre-download TimesFM model weights so container cold-starts don't hit HuggingFace
-RUN python -c "\
-from huggingface_hub import snapshot_download; \
-snapshot_download('google/timesfm-2.5-200m-pytorch')"
+# Pre-download TimesFM model weights (avoids cold-start HuggingFace hit)
+COPY scripts/prefetch_models.py .
+RUN python prefetch_models.py
 
 
 # ── Stage 2: Runtime image ────────────────────────────────────────────────────
@@ -37,8 +36,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
-# tshark is needed by pyshark for PCAP parsing
-# Accept Wireshark EULA non-interactively
+# tshark for pyshark PCAP parsing
 RUN echo "wireshark-common wireshark-common/install-setuid boolean false" \
         | debconf-set-selections && \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -47,23 +45,22 @@ RUN echo "wireshark-common wireshark-common/install-setuid boolean false" \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed packages from builder
+# Copy installed packages + cached model weights from builder
 COPY --from=builder /usr/local/lib/python3.11 /usr/local/lib/python3.11
-COPY --from=builder /usr/local/bin /usr/local/bin
+COPY --from=builder /usr/local/bin              /usr/local/bin
+COPY --from=builder /root/.cache                /root/.cache
 
 WORKDIR /app
 
-# Copy application source
-COPY src/       ./src/
-COPY data/      ./data/
-COPY scripts/   ./scripts/
+COPY src/        ./src/
+COPY data/       ./data/
+COPY scripts/    ./scripts/
 COPY .streamlit/ ./.streamlit/
 
+EXPOSE 8000
 EXPOSE 8501
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
-    CMD curl -f http://localhost:8501/_stcore/health || exit 1
+    CMD curl -f http://localhost:8000/health || exit 1
 
-CMD ["streamlit", "run", "src/dashboard/app.py", \
-     "--server.port=8501", \
-     "--server.address=0.0.0.0"]
+CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
