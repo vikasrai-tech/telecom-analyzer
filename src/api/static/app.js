@@ -413,8 +413,11 @@ const app = createApp({
                     id: data.job_id,
                     fileName: file.name,
                     pipeline: data.pipeline || 'telemetry',
-                    anomalyCount: (data.anomalies || []).length
+                    anomalyCount: (data.anomalies || []).length,
+                    predictions: data.predictions || {}
                   });
+                } else {
+                  sessionJobs.value[existingIdx].predictions = data.predictions || {};
                 }
               }
 
@@ -601,9 +604,34 @@ const app = createApp({
     });
 
     const predictedList = computed(() => {
-      if (!analysisResult.value?.predictions) return [];
-      const preds = analysisResult.value.predictions;
-      return Object.values(preds).flat();
+      // Merge predictions from ALL session jobs (not just last uploaded)
+      const allPreds = [];
+      const seen = new Set();
+      for (const job of sessionJobs.value) {
+        const preds = job.predictions || {};
+        for (const items of Object.values(preds)) {
+          for (const p of items) {
+            const key = `${p.cell_id}-${p.label || p.category}-${p.severity}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              allPreds.push(p);
+            }
+          }
+        }
+      }
+      // Also include current analysisResult predictions if any
+      if (analysisResult.value?.predictions) {
+        for (const items of Object.values(analysisResult.value.predictions)) {
+          for (const p of items) {
+            const key = `${p.cell_id}-${p.label || p.category}-${p.severity}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              allPreds.push(p);
+            }
+          }
+        }
+      }
+      return allPreds;
     });
 
     // Backend only sends a relative lead_time_h (e.g. "4 hours from now"),
